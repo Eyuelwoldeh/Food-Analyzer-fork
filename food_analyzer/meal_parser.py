@@ -17,6 +17,7 @@ Return ONLY JSON:
   "foods": [
     {
       "food": "clean food name",
+      "usda_name": "plain USDA name, main food first",
       "quantity": number,
       "unit": "slice/cup/ml/g/piece/can/bottle/unit"
     }
@@ -26,7 +27,10 @@ Return ONLY JSON:
 Rules:
 - one entry per food
 - convert words to numbers
-- remove adjectives, but keep cooking method and size (baked, boiled, fried, mini)
+- remove adjectives, but keep cooking method, size and anything that changes the
+  sugar (baked, boiled, fried, mini, diet, unsweetened, dried)
+- usda_name examples: coke = "soft drink, cola", diet coke = "soft drink, cola, diet",
+  rice = "rice, white, cooked", banana = "banana, raw", toast = "bread, white, toasted"
 - default quantity = 1
 """
 
@@ -52,6 +56,7 @@ class FoodItem:
     name: str
     quantity: float = 1
     unit: str = "unit"
+    usda_name: str = ""
 
 
 def parse_meal(text: str, model: str) -> list[FoodItem]:
@@ -109,6 +114,7 @@ def _to_food_items(content: str) -> list[FoodItem]:
             name=str(entry["food"]),
             quantity=_to_quantity(entry.get("quantity")),
             unit=str(entry.get("unit") or "unit").lower(),
+            usda_name=str(entry.get("usda_name") or ""),
         )
         for entry in entries
     ]

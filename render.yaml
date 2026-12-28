@@ -1,0 +1,20 @@
+# In Render: New > Blueprint > pick this repository. It asks for each "sync: false" value.
+services:
+  - type: web
+    name: food-analyzer
+    runtime: python
+    plan: free  # change to "starter" before charging customers
+    buildCommand: pip install -r requirements.txt
+    startCommand: python web.py
+    healthCheckPath: /health
+    envVars:
+      - { key: SESSION_SECRET, generateValue: true }
+      - { key: OPENAI_API_KEY, sync: false }
+      - { key: USDA_API_KEY, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_PUBLISHABLE_KEY, sync: false }
+      - { key: SUPABASE_SECRET_KEY, sync: false }
+      - { key: STRIPE_SECRET_KEY, sync: false }
+      - { key: STRIPE_WEBHOOK_SECRET, sync: false }
+      - { key: STRIPE_PRICE_ID, sync: false }
+      - { key: CONTACT_EMAIL, sync: false }
