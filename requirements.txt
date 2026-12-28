@@ -1,0 +1,10 @@
+requests
+gradio
+matplotlib
+numpy
+python-dotenv
+openai
+ollama
+google-generativeai
+ipykernel
+ipywidgets
