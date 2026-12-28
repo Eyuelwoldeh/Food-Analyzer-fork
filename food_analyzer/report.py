@@ -1,9 +1,10 @@
-"""Render a MealResult as HTML. All outside text is escaped."""
+"""Render the page's content as HTML. All outside text is escaped."""
 
 import math
 from html import escape
 
-from .analyzer import FoodResult, MealResult, halve_biggest_food
+from . import portions
+from .analyzer import FoodResult, MealResult
 from .nutrition import HIGH, HIGH_GL, LOW, MEDIUM, MEDIUM_GL, VERY_HIGH, VERY_HIGH_GL
 
 # Describes what the meal may do, without judging the person eating it.
@@ -21,54 +22,85 @@ CUTLERY = """
 <g class="cutlery"><path d="M22 62v32a11 11 0 0 0 22 0V62M33 62v116"/>
 <path d="M291 178V62c-13 8-17 30-17 56h17"/></g>"""
 
+DRAWINGS = {
+    "rice": """<ellipse cx="60" cy="55" rx="50" ry="34" fill="#c9b98f"/>
+<ellipse cx="60" cy="47" rx="50" ry="34" fill="#f7f0df" stroke="#c9b98f" stroke-width="2"/>
+<path d="M34 40l8 3M52 30l3 7M70 36l8-3M84 48l-7 4M62 48l8 2M44 54l7-4M56 63l8 2M74 62l5-6M32 52l3 6M60 40l-7 2"
+stroke="#c9b98f" stroke-width="4" stroke-linecap="round"/>""",
+    "banana": """<path d="M14 72c36 14 72-6 86-50 2-8 10-8 11 2 1 46-46 78-92 62-10-4-12-16-5-14z" fill="#d79a12"/>
+<path d="M16 71c36 11 72-8 87-49 3-6 8-5 8 3-6 40-46 68-90 57-8-3-10-13-5-11z" fill="#ffd23f"/>
+<path d="M100 24l3-13 8 1-1 13z" fill="#6b4a12"/>""",
+    "coke": """<circle cx="60" cy="50" r="41" fill="#d8c8c2"/><circle cx="60" cy="50" r="34" fill="#3b140c"/>
+<path d="M36 40a27 27 0 0 1 25-17" fill="none" stroke="#8a4a35" stroke-width="4" stroke-linecap="round"/>
+<rect x="42" y="42" width="20" height="20" rx="4" transform="rotate(18 52 52)" fill="#a8705c"/>
+<rect x="63" y="34" width="17" height="17" rx="4" transform="rotate(-24 71 42)" fill="#94604d"/>""",
+}
 
-def render_empty() -> str:
-    return _message_card(
-        "Your plate is empty",
-        "Describe a meal, scan a barcode, or take a photo of your food.",
+
+def render_status(text: str, problem: bool = False) -> str:
+    """A short message next to the buttons, also read out by screen readers."""
+    kind = "problem" if problem else "note"
+    return f'<p class="{kind}" role="{"alert" if problem else "status"}">{escape(text)}</p>'
+
+
+def render_examples(examples: dict[str, str]) -> str:
+    tiles = "".join(
+        f'<button data-do="example" data-food="{index}">'
+        f'<svg viewBox="0 0 120 100" aria-hidden="true">{DRAWINGS[name]}</svg>{escape(name.title())}</button>'
+        for index, name in enumerate(examples)
     )
+    return f'<h2>Or try one of these</h2><div class="tiles">{tiles}</div>'
 
 
-def render_loading() -> str:
-    return _message_card("Looking up your foods…", "This takes a few seconds.")
+def render_plate(foods: list[FoodResult]) -> str:
+    if foods:
+        return _plate(MealResult(foods))
+    words = """<text class="empty" x="160" y="116">Your plate</text>
+<text class="empty" x="160" y="138">is empty</text>"""
+    return _plate_svg(words, "An empty plate")
 
 
-def render_message(text: str) -> str:
-    return f'<p class="notice" role="alert">{escape(text)}</p>'
-
-
-def describe(meal: MealResult) -> str:
-    """The meal as text, so people can correct what a photo got wrong."""
-    return ", ".join(
-        f"{food.item.quantity:g} {food.item.unit} {food.item.name}" for food in meal.foods
+def render_foods(foods: list[FoodResult], new_from: int | None = None) -> str:
+    """The verdict and each food's portion. Foods from `new_from` on were just added."""
+    if not foods:  # never show a verdict for a meal we know nothing about
+        return "<h1>What are you eating?</h1>"
+    meal = MealResult(foods)
+    rows = "".join(
+        _portion_row(food, index, new=index == new_from) for index, food in enumerate(foods)
     )
+    return f"""{_verdict(meal)}
+<ul class="foods">{rows}</ul>
+<details><summary>See all the numbers</summary>{_scale(meal)}{_food_table(meal)}{_EXPLAINER}</details>
+<h2 class="next">Did you have anything else?</h2>"""
 
 
-def render_meal(meal: MealResult) -> str:
-    notices = "".join(render_message(warning) for warning in meal.warnings)
-    if not meal.foods:  # never show a verdict for a meal we know nothing about
-        return notices
-    return f"""{notices}
-<section class="result">
-  <div class="cloth">{_plate(meal)}</div>
-  <div class="words">{_verdict(meal)}{_scale(meal)}{_suggestion(meal)}</div>
-</section>
-{_food_table(meal)}{_EXPLAINER}"""
+def _portion_row(food: FoodResult, index: int, new: bool) -> str:
+    name = escape(food.item.name)
+    amount = escape(portions.describe(food.item))
+    weight = "" if food.item.unit in ("g", "ml") else f"<small>about {food.grams:.0f} g</small>"
+    serving = food.record.serving_text
+    hint = ""
+    if food.item.unit == "serving" and serving:
+        hint = f" One serving is {escape(serving.lower())}."
+    smallest = "disabled" if food.item.quantity <= _least(food.item.unit) else ""
+    return f"""<li{' class="new"' if new else ""}>
+<div class="about"><span class="swatch share-{index % SHARE_COLORS}"></span><b class="name">{name}</b>
+<button class="remove" data-do="remove" data-food="{index}" aria-label="Remove {name}">Remove</button></div>
+<p>How much did you eat?{hint}</p>
+<div class="amount" role="group" aria-label="Amount of {name}">
+<button data-do="less" data-food="{index}" aria-label="Less {name}, now {amount}" {smallest}><i>&minus;</i> Less</button>
+<div class="now"><b>{amount}</b>{weight}</div>
+<button data-do="more" data-food="{index}" aria-label="More {name}, now {amount}"><i>+</i> More</button></div></li>"""
+
+
+def _least(unit: str) -> float:
+    return 10 if unit in ("g", "ml") else 0.5
 
 
 _EXPLAINER = """
-<details class="explainer"><summary>What is glycemic load?</summary>
-<p>It estimates how much a portion of food raises blood sugar. It combines how fast
+<p class="explainer"><b>Glycemic load</b> estimates how much a portion of food raises blood sugar. It combines how fast
 the food's carbs are absorbed (its glycemic index, or GI) with how many grams of carbs
-are on your plate. A small portion of a fast carb can still have a low load.</p></details>"""
-
-
-def _message_card(title: str, text: str) -> str:
-    return f"""
-<section class="result">
-  <div class="cloth">{_plate_svg("", "An empty plate")}</div>
-  <div class="words"><h2>{title}</h2><p>{text}</p></div>
-</section>"""
+are on your plate. A small portion of a fast carb can still have a low load.</p>"""
 
 
 def _css_class(level: str) -> str:
@@ -112,7 +144,7 @@ def _verdict(meal: MealResult) -> str:
     level = meal.risk.level
     reason = f" Mainly: {escape(meal.risk.reason)}." if meal.risk.reason else ""
     return f"""
-<h2 class="verdict">{HEADLINES[level]}</h2>
+<h1 class="verdict">{HEADLINES[level]}</h1>
 <p><strong class="{_css_class(level)}">{level} impact.</strong>{reason}
 This meal has about {meal.carbs:.0f} g of carbs, including {meal.sugar:.0f} g of sugar.</p>"""
 
@@ -130,15 +162,6 @@ def _scale(meal: MealResult) -> str:
 </div>"""
 
 
-def _suggestion(meal: MealResult) -> str:
-    if meal.gl < MEDIUM_GL:
-        return ""
-    smaller = halve_biggest_food(meal)
-    return f"""
-<p>With half the {escape(smaller.food.item.name)}, the load would be
-{smaller.gl:.1f} ({smaller.level.lower()}).</p>"""
-
-
 def _food_table(meal: MealResult) -> str:
     rows = "".join(_food_row(food, i) for i, food in enumerate(meal.foods))
     return f"""
@@ -153,7 +176,7 @@ def _food_table(meal: MealResult) -> str:
 def _food_row(food: FoodResult, index: int) -> str:
     item = food.item
     return f"""<tr>
-<th><span class="swatch share-{index % SHARE_COLORS}"></span><span class="name">{escape(item.name)}</span>, {item.quantity:g} {escape(item.unit)}
-<small>USDA entry: {escape(food.usda_match)}</small></th>
+<th><span class="swatch share-{index % SHARE_COLORS}"></span><span class="name">{escape(item.name)}</span>, {escape(portions.describe(item))}
+<small>USDA entry: {escape(food.record.description)}</small></th>
 <td>{food.carbs:.1f} g</td><td>{food.sugar:.1f} g</td><td>{food.gi}</td><td>{food.gl:.1f}</td>
 <td title="{escape(food.risk.reason)}">{food.risk.level}</td></tr>"""

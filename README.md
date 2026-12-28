@@ -4,7 +4,8 @@ A web app that estimates the glycemic load and sugar content of a meal. Type
 "1 slice bread and 1 baked potato and 1 coke" and it reads the foods with an
 LLM, looks each one up in USDA FoodData Central, and rates the meal.
 
-You can also scan a product barcode or photograph the meal. Barcodes are read by
+You can also scan a product barcode or photograph the meal, add more foods the same
+way, and tap Less or More to match how much you ate. Barcodes are read by
 the app itself. Meal photos are sent to OpenAI, so they need `OPENAI_API_KEY`.
 
 Results are estimates, not medical advice.
@@ -64,6 +65,7 @@ browser, so it can be done from any computer.
 | `render.yaml` | Tells Render how to run `web.py` |
 | `food_analyzer/config.py` | Keys, URLs, model names |
 | `food_analyzer/meal_parser.py` | Text to food items, via the LLM |
+| `food_analyzer/portions.py` | Words everyday amounts and makes them larger or smaller |
 | `food_analyzer/scanner.py` | Reads barcodes and prepares photos |
 | `food_analyzer/usda.py` | USDA lookup |
 | `food_analyzer/nutrition.py` | Portions, glycemic index and load, risk rules |

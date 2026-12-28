@@ -7,34 +7,65 @@ import gradio as gr
 from PIL import Image, UnidentifiedImageError
 
 from . import config, report
-from .analyzer import analyze_meal, analyze_photo
+from .analyzer import (
+    FoodResult,
+    MealResult,
+    analyze_barcode,
+    analyze_meal,
+    analyze_photo,
+    change_amount,
+)
 from .meal_parser import MealParseError
+from .scanner import read_barcode
 from .usda import UsdaError
 
-INTRO = """
-<h1>What are you eating?</h1>
-<p>Describe or scan a meal to see how it may affect your blood sugar.</p>
-"""
 DISCLAIMER = (
     "<p>Estimates from USDA nutrition data and typical portions. "
     "This is not medical advice, so please don't use it to dose insulin.</p>"
 )
 PHOTO_NOTE = (
-    "<p>Scan a barcode or photograph your meal. Meal photos are sent to OpenAI to identify the food. "
-    "Photos with a barcode are not.</p>"
+    "<p>Meal photos are sent to OpenAI to identify the food. Barcode photos are not.</p>"
+)
+NO_BARCODE = (
+    "We couldn't see a barcode in that photo. Hold the phone steady, "
+    "about a hand's width from the barcode, and try again."
 )
 # Makes phones open the back camera directly instead of the photo library.
 OPEN_CAMERA_JS = """() => {
   // Gradio puts the file input just before its button.
-  document.querySelector("input:has(+ #take-photo)").setAttribute("capture", "environment");
+  for (const id of ["photo", "barcode"])
+    document.querySelector(`input:has(+ #${id})`).setAttribute("capture", "environment");
 }"""
-EXAMPLES = {
-    "Bread, potato and a coke": "1 slice bread and 1 baked potato and 1 coke",
-    "A cup of rice": "1 cup rice",
-    "A banana": "1 banana",
-}
+# Sends taps on the buttons inside our own HTML to Python.
+TAPS_JS = """
+let tapped = null, open = false;
+element.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-do]");
+  if (!button) return;
+  tapped = button.dataset;
+  open = Boolean(element.querySelector("details")?.open);
+  trigger("click", { action: tapped.do, food: Number(tapped.food) });
+});
+watch("value", () => {
+  // The buttons were just redrawn, so put the keyboard and screen reader back.
+  if (tapped) {
+    const details = element.querySelector("details");
+    if (details) details.open = open;
+    const same = (action) => `button[data-do="${action}"][data-food="${tapped.food}"]:enabled`;
+    const button = element.querySelector(same(tapped.do)) || element.querySelector(same("more"));
+    button?.focus({ preventScroll: true });
+    tapped = null;
+  }
+  element.querySelector(".new")?.scrollIntoView({ block: "center" });
+});
+"""
+# Drawing in report.py, and what it stands for.
+EXAMPLES = {"rice": "1 cup rice", "banana": "1 banana", "coke": "1 can coke"}
+HEAD = """<link rel="stylesheet"
+href="https://fonts.googleapis.com/css2?family=Archivo:wght@900&display=swap">"""
 STYLE_FILE = Path(__file__).with_name("style.css")
 MAX_MEAL_LENGTH = 500
+MAX_FOODS = 20
 THEME = gr.themes.Base(
     # Atkinson Hyperlegible was drawn for low-vision readers.
     font=[
@@ -45,36 +76,60 @@ THEME = gr.themes.Base(
 )
 
 
-def analyze(text: str, model: str):
-    """Yield a loading state, then the report HTML."""
-    if not text or not text.strip():
-        yield report.render_message("Type at least one food, such as “1 banana”.")
-        return
-    if len(text) > MAX_MEAL_LENGTH:
-        yield report.render_message("That's too long. Try one meal at a time.")
-        return
-    yield report.render_loading()
+def look_up(find: Callable[[], MealResult]):
+    """Yield (message, foods found) while `find` runs."""
+    yield report.render_status("Looking up your food…"), []
     try:
-        yield report.render_meal(analyze_meal(text.strip(), model))
-    except (MealParseError, UsdaError) as error:
-        yield report.render_message(str(error))
-
-
-def scan(path: str):
-    """Yield updates for the meal box and the report as a photo is read."""
-    yield gr.skip(), report.render_loading()
-    try:
-        with Image.open(path) as photo:
-            photo.draft("RGB", (3000, 3000))  # decode huge JPEGs smaller, to save memory
-            meal = analyze_photo(photo)
+        meal = find()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-        message = "We couldn't open that photo. Try another one, or type your meal instead."
-        yield gr.skip(), report.render_message(message)
-        return
+        message = "We couldn't open that photo. Try another one, or type your food instead."
+        yield report.render_status(message, problem=True), []
     except (MealParseError, UsdaError) as error:
-        yield gr.skip(), report.render_message(str(error))
-        return
-    yield report.describe(meal), report.render_meal(meal)
+        yield report.render_status(str(error), problem=True), []
+    else:
+        problems = "".join(report.render_status(text, problem=True) for text in meal.warnings)
+        yield problems, meal.foods
+
+
+def open_photo(path: str) -> Image.Image:
+    photo = Image.open(path)
+    photo.draft("RGB", (3000, 3000))  # decode huge JPEGs smaller, to save memory
+    photo.load()
+    return photo
+
+
+def add_to_plate(foods: list[FoodResult], found: list[FoodResult], message: str):
+    if found:
+        names = ", ".join(food.item.name for food in found)
+        message += report.render_status(f"Added {names}. Check how much you ate.")
+        if len(foods) + len(found) > MAX_FOODS:
+            message = report.render_status("Your plate is full. Remove a food first.", True)
+            found = []
+    return show(foods + found, message, new_from=len(foods) if found else None)
+
+
+def change_plate(foods: list[FoodResult], event: gr.EventData):
+    """Handle Less, More and Remove."""
+    action, index = event._data.get("action"), event._data.get("food")
+    if isinstance(index, int) and 0 <= index < len(foods):
+        if action == "remove":
+            foods = foods[:index] + foods[index + 1 :]
+        elif action in ("less", "more"):
+            changed = change_amount(foods[index], more=action == "more")
+            foods = [*foods[:index], changed, *foods[index + 1 :]]
+    return show(foods)
+
+
+def show(foods: list[FoodResult], message: str = "", new_from: int | None = None):
+    """Values for everything on the page that depends on the plate."""
+    return (
+        foods,
+        report.render_plate(foods),
+        report.render_foods(foods, new_from),
+        message,
+        gr.update(visible=not foods),
+        gr.update(visible=bool(foods)),
+    )
 
 
 def build_app(
@@ -87,46 +142,77 @@ def build_app(
     """
     hosted = refusal is not None
 
-    def check_text(text: str, model: str, request: gr.Request):
-        # An empty box costs nothing, so it should not use up a check.
-        reason = refusal(request.username) if hosted and text.strip() else None
+    def allowed(find: Callable[[], MealResult], request: gr.Request):
+        reason = refusal(request.username) if hosted else None
         if reason:
-            yield report.render_message(reason)
+            yield report.render_status(reason, problem=True), []
         else:
-            yield from analyze(text, model)
+            yield from look_up(find)
+
+    def check_text(text: str, model: str, request: gr.Request):
+        # These cost nothing, so they should not use up a check.
+        if not text or not text.strip():
+            message = "Type at least one food, such as “1 banana”."
+            yield report.render_status(message, problem=True), []
+        elif len(text) > MAX_MEAL_LENGTH:
+            message = "That's too long. Try one meal at a time."
+            yield report.render_status(message, problem=True), []
+        else:
+            yield from allowed(lambda: analyze_meal(text.strip(), model), request)
+
+    def check_example(model: str, request: gr.Request, event: gr.EventData):
+        index = event._data.get("food")
+        if index in range(len(EXAMPLES)):
+            yield from check_text(list(EXAMPLES.values())[index], model, request)
 
     def check_photo(path: str, request: gr.Request):
         try:
-            reason = refusal(request.username) if hosted else None
-            if reason:
-                yield gr.skip(), report.render_message(reason)
-            else:
-                yield from scan(path)
+            yield from allowed(lambda: analyze_photo(open_photo(path)), request)
         finally:
             Path(path).unlink(missing_ok=True)  # Gradio's copy, not the original
 
+    def check_barcode(path: str, request: gr.Request):
+        try:
+            barcode = read_barcode(open_photo(path))
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            barcode = None
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if barcode:
+            yield from allowed(lambda: analyze_barcode(barcode), request)
+        else:  # free, and never falls back to the AI: they asked for a barcode
+            yield report.render_status(NO_BARCODE, problem=True), []
+
     with gr.Blocks(title="Diabetes food analyzer", analytics_enabled=not hosted) as app:
+        plate, found = gr.State([]), gr.State([])
         if header:
             gr.HTML(header, elem_id="account")
-        gr.HTML(INTRO, elem_id="intro")
-        with gr.Row(elem_id="ask"):
-            meal = gr.Textbox(
-                label="Your meal",
-                show_label=False,
-                container=False,
-                placeholder="2 slices of toast and an orange juice",
-                scale=5,
-                max_lines=1,
-            )
-            button = gr.Button("Check meal", variant="primary", scale=1)
-        with gr.Row(elem_id="examples"):
-            gr.HTML("Examples:", elem_id="examples-label")
-            examples = [(gr.Button(label, size="sm"), text) for label, text in EXAMPLES.items()]
-        with gr.Row(elem_id="scan"):
-            take = gr.UploadButton("Take a photo", file_types=["image"], elem_id="take-photo")
-            choose = gr.UploadButton("Choose a photo", file_types=["image"])
-        gr.HTML(PHOTO_NOTE, elem_id="photo-note")
-        result = gr.HTML(report.render_empty(), elem_id="report")
+        with gr.Row(elem_id="table"):
+            with gr.Column(elem_id="cloth"):
+                drawing = gr.HTML(report.render_plate([]), elem_id="plate")
+            with gr.Column(elem_id="side"):
+                details = gr.HTML(report.render_foods([]), elem_id="report", js_on_load=TAPS_JS)
+                with gr.Row(elem_id="scan"):
+                    images = {"file_types": ["image"], "min_width": 0}
+                    photo = gr.UploadButton("Photo of food", elem_id="photo", **images)
+                    barcode = gr.UploadButton("Barcode", elem_id="barcode", **images)
+                with gr.Row(elem_id="ask"):
+                    meal = gr.Textbox(
+                        label="Type a food",
+                        show_label=False,
+                        container=False,
+                        placeholder="Or type it: 2 slices of toast",
+                        scale=5,
+                        max_lines=1,
+                    )
+                    button = gr.Button("Add food", variant="primary", scale=1)
+                status = gr.HTML(elem_id="status")
+                saved = gr.UploadButton("Use a photo you already have", elem_id="saved", **images)
+                examples = gr.HTML(
+                    report.render_examples(EXAMPLES), elem_id="examples", js_on_load=TAPS_JS
+                )
+                restart = gr.Button("Start a new meal", elem_id="restart", visible=False)
+                gr.HTML(PHOTO_NOTE, elem_id="photo-note")
         with gr.Accordion("Settings", open=False, elem_id="settings", visible=not hosted):
             model = gr.Dropdown(
                 [config.OPENAI_MODEL] if hosted else config.MODEL_OPTIONS,
@@ -135,13 +221,25 @@ def build_app(
             )
         gr.HTML(DISCLAIMER, elem_id="disclaimer")
 
-        run = {"fn": check_text, "inputs": [meal, model], "outputs": result, "show_progress": "hidden"}
-        gr.on([button.click, meal.submit], **run)
-        for photo in (take, choose):
-            photo.upload(check_photo, photo, [meal, result], show_progress="hidden")
+        page = [plate, drawing, details, status, examples, restart]
+        quiet = {"show_progress": "hidden"}
+        # One at a time, so that quick taps on Less and More are all counted.
+        in_turn = {**quiet, "concurrency_limit": 1, "concurrency_id": "plate"}
+        lookups = [
+            gr.on([button.click, meal.submit], check_text, [meal, model], [status, found], **quiet),
+            examples.click(check_example, model, [status, found], **quiet),
+            photo.upload(check_photo, photo, [status, found], **quiet),
+            saved.upload(check_photo, saved, [status, found], **quiet),
+            barcode.upload(check_barcode, barcode, [status, found], **quiet),
+        ]
+        for lookup in lookups:
+            # A separate step, so that portions changed during a slow lookup are kept.
+            lookup.then(add_to_plate, [plate, found, status], page, **in_turn).then(
+                lambda text, foods: "" if foods else text, [meal, found], meal, **quiet
+            )
+        details.click(change_plate, plate, page, trigger_mode="multiple", **in_turn)
+        restart.click(lambda: show([]), None, page, **in_turn)
         app.load(js=OPEN_CAMERA_JS)
-        for example, text in examples:
-            example.click(lambda text=text: text, outputs=meal, show_progress="hidden").then(**run)
     # Gradio's default handles one meal at a time for everybody.
     app.queue(default_concurrency_limit=4)
     return app
@@ -152,4 +250,5 @@ def launch() -> None:
         inbrowser=True,
         theme=THEME,
         css_paths=STYLE_FILE,
+        head=HEAD,
     )

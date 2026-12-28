@@ -42,7 +42,7 @@ WAYS = """
 <div><svg aria-hidden="true" width="120" height="90"><path d="M12 18v54M35 18v54M58 18v54M81 18v54M105 18v54" stroke-width="8"/><path d="M22 18v54M46 18v54M69 18v54M92 18v54" stroke-width="3"/></svg>
 <h3>Scan it</h3><p>Photograph the barcode on a package to look up that product.</p></div>
 <div><svg aria-hidden="true" width="120" height="90"><circle cx="60" cy="45" r="36"/><circle cx="60" cy="45" r="22"/><path d="M8 14v62M112 14v62"/></svg>
-<h3>Photograph it</h3><p>Take a picture of your plate. You can correct the foods and amounts afterwards.</p></div>
+<h3>Photograph it</h3><p>Take a picture of your plate. Then tap Less or More to match how much you ate.</p></div>
 </div></section>"""
 
 QUESTIONS = """

@@ -217,13 +217,17 @@ class AccessTest(unittest.TestCase):
         with (
             patch.object(ui, "analyze_meal") as meal,
             patch.object(ui, "analyze_photo") as photo,
+            patch.object(ui, "analyze_barcode") as barcode,
+            patch.object(ui, "open_photo"),
+            patch.object(ui, "read_barcode", return_value="1"),
             patch.object(accounts, "use_check") as use_check,
         ):
             for answer, text in [("no_access", "isn't active"), ("limit", "midnight")]:
                 use_check.return_value = answer
                 shown = [
-                    list(steps["check_text"]("rice", "gpt-4o-mini", request))[-1],
-                    list(steps["check_photo"]("missing.jpg", request))[-1][1],
+                    list(steps["check_text"]("rice", "gpt-4o-mini", request))[-1][0],
+                    list(steps["check_photo"]("missing.jpg", request))[-1][0],
+                    list(steps["check_barcode"]("missing.jpg", request))[-1][0],
                 ]
                 for html in shown:
                     self.assertIn(text.replace("'", "&#x27;"), html)
@@ -232,6 +236,7 @@ class AccessTest(unittest.TestCase):
                 list(steps["check_text"]("rice", "gpt-4o-mini", request))
             meal.assert_not_called()
             photo.assert_not_called()
+            barcode.assert_not_called()
 
     def test_refuses_to_start_without_settings(self):
         with patch.dict("os.environ", {}, clear=True):

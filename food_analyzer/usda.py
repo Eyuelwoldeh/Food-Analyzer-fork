@@ -24,6 +24,7 @@ class FoodRecord:
     sugar_per_100g: float
     serving_size: float = 100
     serving_unit: str = "g"
+    serving_text: str = ""  # as printed on the package, such as "2 slices"
 
 
 def find_food(name: str) -> FoodRecord | None:
@@ -103,4 +104,5 @@ def _to_record(food: dict) -> FoodRecord:
     unit = {"g": "g", "m": "ml"}.get(str(food.get("servingSizeUnit"))[:1].lower())
     if size and unit:
         record = replace(record, serving_size=size, serving_unit=unit)
+        record = replace(record, serving_text=food.get("householdServingFullText") or "")
     return record

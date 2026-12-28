@@ -155,6 +155,7 @@ def create_app() -> FastAPI:
         max_file_size="20mb",
         theme=ui.THEME,
         css_paths=ui.STYLE_FILE,
+        head=ui.HEAD,
     )
 
 
