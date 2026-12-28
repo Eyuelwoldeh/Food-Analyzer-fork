@@ -110,6 +110,10 @@ def create_app() -> FastAPI:
             logger.error("Email sign-in failed", exc_info=error)
         return problem or "login"
 
+    @app.get("/contact")
+    def contact():
+        return HTMLResponse(pages.contact())
+
     @app.get("/login")
     def login_page(request: Request, problem: str = ""):
         return HTMLResponse(pages.login(request.session.get("email", ""), problem))

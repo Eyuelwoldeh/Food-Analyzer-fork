@@ -1,4 +1,4 @@
-"""The plain pages around the analyzer: home, sign-in and privacy."""
+"""The plain pages around the analyzer: home, sign-in, privacy and contact."""
 
 from html import escape
 from pathlib import Path
@@ -6,6 +6,8 @@ from pathlib import Path
 from . import config
 
 NAME = "Food Analyzer"
+COMPANY = "BYNN Labs LLC"
+PHONE = "612-599-5116"
 STYLE = Path(__file__).with_name("pages.css").read_text(encoding="utf-8")
 
 PROBLEMS = {
@@ -57,8 +59,8 @@ QUESTIONS = """
 Agriculture's food database. Portions are typical sizes unless you give an amount.</p></div>
 <div><h3>What is glycemic load?</h3><p>An estimate of how much a portion raises blood sugar. It
 combines how fast the carbs are absorbed with how many grams you eat.</p></div>
-<div><h3>Do you save my meals or photos?</h3><p>No. OpenAI reads what you type and your meal photos
-to identify the food, and we delete our copy of each photo. <a href="/privacy">Read more about privacy</a>.</p></div>
+<div><h3>Do you save my meals or photos?</h3><p>No. An LLM (a type of AI) identifies the food, then
+we delete our copy of each photo. <a href="/privacy">Read more about privacy</a>.</p></div>
 <div><h3>Can I use it to dose insulin?</h3><p>No. Results are estimates, not medical advice. Talk to
 your care team about dosing.</p></div>
 </div></section>"""
@@ -180,26 +182,37 @@ def privacy() -> str:
     contact = escape(config.CONTACT_EMAIL)
     return _page(f"Privacy: {NAME}", f"""<div class="wrap document">
 <h1>Privacy</h1>
+<p>{NAME} is run by {COMPANY}.</p>
 <h2>What we keep</h2>
 <p>Your email address, your subscription status, and how many meals you checked on the last
 day you used the app. We don't save your meals or photos.</p>
-<h2>Who else handles your information</h2>
+<h2>How your information is used</h2>
+<p>We use outside companies to run the app. We share only what each one needs to do its job:</p>
 <ul>
-<li>OpenAI receives the meals you type and your meal photos, to identify the food. Barcodes
-are read by our own server. Location details are removed from photos before they are sent.</li>
-<li>The US Department of Agriculture receives food names and barcode numbers, without
-anything that identifies you.</li>
-<li>Google confirms who you are, if you sign in with Google.</li>
-<li>Stripe handles your card and payments. We never see your card number.</li>
-<li>Supabase stores your account, and Render runs the website. If you choose a password, only
-a scrambled version is stored, which we can't read.</li>
-<li>An email service delivers your sign-in codes, so it sees your email address.</li>
+<li>Identifying food: the meals you type and your meal photos are processed by an outside AI
+service. We remove location details from photos first, and don't send your name or email.</li>
+<li>Looking up nutrition: food names and barcode numbers, without anything that identifies you.</li>
+<li>Signing in: your email address. If you choose a password, only a scrambled version is
+stored, which we can't read.</li>
+<li>Payments: a payment company handles your card. We never see your card number.</li>
+<li>Hosting: storing your account and running the website.</li>
 </ul>
 <h2>Cookies</h2>
 <p>We use one cookie, to keep you signed in.</p>
 <h2>Deleting your account</h2>
 <p>Email <a href="mailto:{contact}">{contact}</a> and we'll cancel any subscription and
 delete your account.</p></div>""")
+
+
+def contact() -> str:
+    email = escape(config.CONTACT_EMAIL)
+    return _page(f"Contact: {NAME}", f"""<div class="wrap document contact">
+<h1>Contact us</h1>
+<p>{NAME} is run by <b>{COMPANY}</b>.</p>
+<h2>Phone</h2>
+<p><a href="tel:+1{PHONE.replace("-", "")}">{PHONE}</a></p>
+<h2>Email</h2>
+<p><a href="mailto:{email}">{email}</a></p></div>""")
 
 
 def unavailable() -> str:
@@ -209,7 +222,6 @@ def unavailable() -> str:
 
 
 def _page(title: str, body: str, nav: str = "") -> str:
-    contact = escape(config.CONTACT_EMAIL or "")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -220,5 +232,5 @@ def _page(title: str, body: str, nav: str = "") -> str:
 <style>{STYLE}</style></head>
 <body><header class="top"><div class="wrap"><a class="brand" href="/">{NAME}</a>{nav}</div></header>
 <main>{body}</main>
-<footer><div class="wrap"><span>{NAME}. Estimates only, not medical advice.</span>
-<nav><a href="/privacy">Privacy</a><a href="mailto:{contact}">Contact</a></nav></div></footer></body></html>"""
+<footer><div class="wrap"><span>{NAME} by {COMPANY}. Estimates only, not medical advice.</span>
+<nav><a href="/privacy">Privacy</a><a href="/contact">Contact</a></nav></div></footer></body></html>"""

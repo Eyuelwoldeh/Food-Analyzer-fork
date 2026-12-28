@@ -247,6 +247,20 @@ class WebTest(unittest.TestCase):
                 self.assertIn("try again", reply.text)
                 self.assertNotIn("secret detail", reply.text)
 
+    def test_pages_do_not_name_our_suppliers(self):
+        self.row["has_access"] = True
+        self.sign_in()
+        for path in ("/privacy", "/contact", "/?problem=x", "/login", "/signup", "/app/", "/app/config"):
+            page = self.web.get(path)
+            self.assertEqual(page.status_code, 200)
+            self.assertNotRegex(page.text, r"(?i)openai|gpt-|ollama|supabase|stripe")
+
+    def test_contact_page(self):
+        self.assertIn('href="/contact"', self.web.get("/").text)
+        page = self.web.get("/contact").text
+        for text in ("BYNN Labs LLC", "tel:+16125995116", "mailto:help@example.com"):
+            self.assertIn(text, page)
+
     def test_sign_out(self):
         self.row["has_access"] = True
         self.sign_in()

@@ -24,7 +24,8 @@ DISCLAIMER = (
     "This is not medical advice, so please don't use it to dose insulin.</p>"
 )
 PHOTO_NOTE = (
-    "<p>Meal photos are sent to OpenAI to identify the food. Barcode photos are not.</p>"
+    "<p>We use your photos to identify the food, then delete our copy. "
+    '<a href="/privacy" target="_blank">Privacy</a></p>'
 )
 NO_BARCODE = (
     "We couldn't see a barcode in that photo. Hold the phone steady, "
@@ -213,12 +214,15 @@ def build_app(
                 )
                 restart = gr.Button("Start a new meal", elem_id="restart", visible=False)
                 gr.HTML(PHOTO_NOTE, elem_id="photo-note")
-        with gr.Accordion("Settings", open=False, elem_id="settings", visible=not hosted):
-            model = gr.Dropdown(
-                [config.OPENAI_MODEL] if hosted else config.MODEL_OPTIONS,
-                value=config.OPENAI_MODEL,
-                label="AI model that reads your meal",
-            )
+        if hosted:  # kept on the server, so customers can't see or change it
+            model = gr.State(config.OPENAI_MODEL)
+        else:
+            with gr.Accordion("Settings", open=False, elem_id="settings"):
+                model = gr.Dropdown(
+                    config.MODEL_OPTIONS,
+                    value=config.OPENAI_MODEL,
+                    label="AI model that reads your meal",
+                )
         gr.HTML(DISCLAIMER, elem_id="disclaimer")
 
         page = [plate, drawing, details, status, examples, restart]

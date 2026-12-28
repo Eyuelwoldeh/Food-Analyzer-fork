@@ -62,7 +62,7 @@ Supabase then sends up to 30 emails an hour. Raise that under **Authentication >
 
 1. At [render.com](https://render.com), choose **New > Blueprint** and pick this repository.
 2. Fill in the values it asks for. You don't have the Stripe webhook secret yet, so type
-   `later` for `STRIPE_WEBHOOK_SECRET`. `CONTACT_EMAIL` appears on the privacy page.
+   `later` for `STRIPE_WEBHOOK_SECRET`. `CONTACT_EMAIL` appears on the contact and privacy pages.
 3. When it finishes, copy the address (`https://....onrender.com`).
 
 ## 6. Connect them
