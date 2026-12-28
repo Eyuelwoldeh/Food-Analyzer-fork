@@ -79,4 +79,19 @@ nav .account { font-weight: 700; }
 .document li { margin-bottom: 8px; }
 footer { border-top: 10px solid var(--ink); font-size: 16px; }
 footer .wrap { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 32px; padding-block: 20px 32px; }
+
+.sign-in { max-width: 520px; margin: 0 auto; }
+.sign-in h1 { font-size: clamp(34px, 5vw, 44px); }
+.sign-in .action { width: 100%; text-align: center; font-size: 20px; margin-top: 22px; }
+.sign-in .google { margin-top: 0; background: transparent; color: var(--ink); border: 3px solid var(--ink); padding-block: 13px; }
+.sign-in .or { display: flex; align-items: center; gap: 14px; margin-top: 22px; }
+.sign-in .or::before, .sign-in .or::after { content: ""; flex: 1; border-top: 1px solid var(--ink); }
+.sign-in label { display: block; font-weight: 700; margin: 20px 0 6px; }
+.sign-in input:not([type=checkbox]) { width: 100%; font: inherit; font-size: 20px; padding: 13px 14px; background: var(--page); color: var(--ink); border: 2px solid var(--ink); border-radius: 0; }
+.sign-in .show { display: flex; align-items: center; gap: 10px; font-weight: 400; margin-top: 10px; padding: 4px 0; cursor: pointer; }
+.sign-in .show input { width: 24px; height: 24px; margin: 0; accent-color: var(--ink); }
+/* Tells password managers which account the new password is for. */
+.sign-in .hidden { position: absolute; width: 1px !important; height: 1px; padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none; }
+.sign-in form + p, .sign-in form + form { margin-top: 20px; }
+.sign-in p + p { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

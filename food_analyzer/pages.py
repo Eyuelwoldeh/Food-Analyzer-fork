@@ -1,4 +1,4 @@
-"""The plain pages around the analyzer: home and privacy."""
+"""The plain pages around the analyzer: home, sign-in and privacy."""
 
 from html import escape
 from pathlib import Path
@@ -10,6 +10,12 @@ STYLE = Path(__file__).with_name("pages.css").read_text(encoding="utf-8")
 
 PROBLEMS = {
     "login": "We couldn't sign you in. Please try again.",
+    "password": "That email and password don't match. Try again, or choose “Forgot password”.",
+    "email": "That email address doesn't look right. Please check it.",
+    "code": "That code is wrong or has expired. Check the newest email, or ask for a new code.",
+    "weak": f"Please choose a longer password, with at least {config.MIN_PASSWORD_LENGTH} characters.",
+    "wait": "Please wait a minute before asking for another code.",
+    "busy": "Too many people are signing in right now. Please try again in a few minutes.",
     "payment": "We couldn't open the payment page. Please try again in a few minutes.",
 }
 
@@ -78,13 +84,13 @@ def home(price: str, subscriber: dict | None = None, problem: str = "") -> str:
         account = '<form method="post" action="/logout"><button class="link account">Sign out</button></form>'
         summary += f"<br>Signed in as {escape(subscriber['email'])}."
     else:
-        first = f'<a class="action" href="/login">Try it free for {days} days</a>'
-        second = '<a class="action" href="/login">Continue with Google</a>'
+        first = f'<a class="action" href="/signup">Try it free for {days} days</a>'
+        second = '<a class="action" href="/signup">Create your account</a>'
         account = '<a class="account" href="/login">Sign in</a>'
 
-    notice = PROBLEMS.get(problem, "")
+    notice = _notice(problem)
     if notice:
-        notice = f'<div class="wrap"><p class="notice" role="alert">{notice}</p></div>'
+        notice = f'<div class="wrap">{notice}</div>'
     nav = f"""<nav><a href="#how">How it works</a><a href="#price">Price</a>
 <a href="#questions">Questions</a>{account}</nav>"""
     return _page(
@@ -101,6 +107,75 @@ people watching their blood sugar.</p>{first}<p class="soft">{summary}</p></sect
     )
 
 
+def login(email: str = "", problem: str = "") -> str:
+    return _sign_in_page("Sign in", problem, f"""{GOOGLE}
+<form method="post" action="/login">{_email_field(email)}
+{_password_field("Password", "current-password")}
+<button class="action">Sign in</button></form>
+<p><a href="/forgot">Forgot password</a></p>
+<p>New here? <a href="/signup">Create an account</a></p>""")
+
+
+def signup(email: str = "", problem: str = "") -> str:
+    return _sign_in_page("Create your account", problem, f"""{GOOGLE}
+<form method="post" action="/code/send">{_email_field(email)}
+<p class="soft">We'll email you a code. Then you choose a password.</p>
+<button class="action">Email me a code</button></form>
+<p>Already have an account? <a href="/login">Sign in</a></p>""")
+
+
+def forgot(email: str = "") -> str:
+    return _sign_in_page("Forgot your password?", "", f"""
+<p>We'll email you a code. Then you choose a new password.</p>
+<form method="post" action="/code/send">{_email_field(email)}
+<button class="action">Email me a code</button></form>
+<p><a href="/login">Back to sign in</a></p>""")
+
+
+def enter_code(email: str, problem: str = "") -> str:
+    email = escape(email)
+    return _sign_in_page("Check your email", problem, f"""
+<p>We sent a code to <b>{email}</b>. It can take a minute. If you don't see it, look in your
+spam folder.</p>
+<form method="post" action="/code"><input class="hidden" type="email" autocomplete="username"
+value="{email}" readonly tabindex="-1" aria-hidden="true">
+<label for="code">Code from the email</label>
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+{_password_field("Choose a password", "new-password")}
+<p class="soft">At least {config.MIN_PASSWORD_LENGTH} characters. A few words together are easy to remember.</p>
+<button class="action">Save password and continue</button></form>
+<form method="post" action="/code/send"><input type="hidden" name="email" value="{email}">
+<button class="link">Send a new code</button></form>
+<p><a href="/signup">Use a different email</a></p>""")
+
+
+GOOGLE = """<a class="action google" href="/login/google">Continue with Google</a>
+<p class="or">or use your email</p>"""
+
+
+def _email_field(email: str) -> str:
+    return f"""<label for="email">Email address</label>
+<input id="email" name="email" type="email" autocomplete="username" maxlength="254" required value="{escape(email)}">"""
+
+
+def _password_field(label: str, kind: str) -> str:
+    shortest = f'minlength="{config.MIN_PASSWORD_LENGTH}"' if kind == "new-password" else ""
+    return f"""<label for="password">{label}</label>
+<input id="password" name="password" type="password" autocomplete="{kind}" {shortest} maxlength="72" required>
+<label class="show"><input type="checkbox"
+onchange="document.getElementById('password').type = this.checked ? 'text' : 'password'"> Show password</label>"""
+
+
+def _sign_in_page(heading: str, problem: str, body: str) -> str:
+    return _page(f"{heading}: {NAME}", f"""<div class="cloth"><div class="wrap">
+<section class="pitch sign-in"><h1>{heading}</h1>{_notice(problem)}{body}</section></div></div>""")
+
+
+def _notice(problem: str) -> str:
+    text = PROBLEMS.get(problem)
+    return f'<p class="notice" role="alert">{text}</p>' if text else ""
+
+
 def privacy() -> str:
     contact = escape(config.CONTACT_EMAIL)
     return _page(f"Privacy: {NAME}", f"""<div class="wrap document">
@@ -114,9 +189,11 @@ day you used the app. We don't save your meals or photos.</p>
 are read by our own server. Location details are removed from photos before they are sent.</li>
 <li>The US Department of Agriculture receives food names and barcode numbers, without
 anything that identifies you.</li>
-<li>Google confirms who you are when you sign in.</li>
+<li>Google confirms who you are, if you sign in with Google.</li>
 <li>Stripe handles your card and payments. We never see your card number.</li>
-<li>Supabase stores your account, and Render runs the website.</li>
+<li>Supabase stores your account, and Render runs the website. If you choose a password, only
+a scrambled version is stored, which we can't read.</li>
+<li>An email service delivers your sign-in codes, so it sees your email address.</li>
 </ul>
 <h2>Cookies</h2>
 <p>We use one cookie, to keep you signed in.</p>

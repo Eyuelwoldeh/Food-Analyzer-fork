@@ -34,6 +34,7 @@ PUBLIC_URL = (
 ).rstrip("/")
 TRIAL_DAYS = 30
 DAILY_CHECKS = 30
+MIN_PASSWORD_LENGTH = 8
 
 
 def missing_for_web() -> list[str]:
