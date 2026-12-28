@@ -44,11 +44,24 @@ $env:GRADIO_SERVER_NAME="0.0.0.0"; python app.py          # Windows PowerShell
 Then open `http://<computer's IP address>:7860` on the phone. There is no login,
 so anyone on that network can use the app and your API keys' quota.
 
+## Put it online with subscriptions
+
+`app.py` has no login and is for your own computer. `web.py` is the version for
+customers: Google sign-in, a 30-day free trial, monthly payment and 30 meal checks a
+day. **[docs/deploy.md](docs/deploy.md)** has the setup steps. Everything happens in a
+browser, so it can be done from any computer.
+
 ## Layout
 
 | File | Job |
 |------|-----|
-| `app.py` | Starts the app |
+| `app.py` | Starts the app on your own computer |
+| `web.py` | Starts the hosted version, with sign-in and subscriptions |
+| `food_analyzer/accounts.py` | Google sign-in and the subscriber table (Supabase) |
+| `food_analyzer/billing.py` | Trials, payments and cancelling (Stripe) |
+| `food_analyzer/pages.py` | Home and privacy pages |
+| `database/schema.sql` | Creates the subscriber table |
+| `render.yaml` | Tells Render how to run `web.py` |
 | `food_analyzer/config.py` | Keys, URLs, model names |
 | `food_analyzer/meal_parser.py` | Text to food items, via the LLM |
 | `food_analyzer/scanner.py` | Reads barcodes and prepares photos |

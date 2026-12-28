@@ -1,5 +1,6 @@
 """Gradio web page."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import gradio as gr
@@ -32,6 +33,8 @@ EXAMPLES = {
     "A cup of rice": "1 cup rice",
     "A banana": "1 banana",
 }
+STYLE_FILE = Path(__file__).with_name("style.css")
+MAX_MEAL_LENGTH = 500
 THEME = gr.themes.Base(
     # Atkinson Hyperlegible was drawn for low-vision readers.
     font=[
@@ -47,6 +50,9 @@ def analyze(text: str, model: str):
     if not text or not text.strip():
         yield report.render_message("Type at least one food, such as “1 banana”.")
         return
+    if len(text) > MAX_MEAL_LENGTH:
+        yield report.render_message("That's too long. Try one meal at a time.")
+        return
     yield report.render_loading()
     try:
         yield report.render_meal(analyze_meal(text.strip(), model))
@@ -59,8 +65,9 @@ def scan(path: str):
     yield gr.skip(), report.render_loading()
     try:
         with Image.open(path) as photo:
+            photo.draft("RGB", (3000, 3000))  # decode huge JPEGs smaller, to save memory
             meal = analyze_photo(photo)
-    except (UnidentifiedImageError, OSError):
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         message = "We couldn't open that photo. Try another one, or type your meal instead."
         yield gr.skip(), report.render_message(message)
         return
@@ -70,8 +77,37 @@ def scan(path: str):
     yield report.describe(meal), report.render_meal(meal)
 
 
-def build_app() -> gr.Blocks:
-    with gr.Blocks(title="Diabetes food analyzer") as app:
+def build_app(
+    refusal: Callable[[str], str | None] | None = None, header: str = ""
+) -> gr.Blocks:
+    """Build the page.
+
+    The hosted version passes `refusal`, which gets the user's ID before each
+    check and returns a message if it is not allowed, and account links to show.
+    """
+    hosted = refusal is not None
+
+    def check_text(text: str, model: str, request: gr.Request):
+        # An empty box costs nothing, so it should not use up a check.
+        reason = refusal(request.username) if hosted and text.strip() else None
+        if reason:
+            yield report.render_message(reason)
+        else:
+            yield from analyze(text, model)
+
+    def check_photo(path: str, request: gr.Request):
+        try:
+            reason = refusal(request.username) if hosted else None
+            if reason:
+                yield gr.skip(), report.render_message(reason)
+            else:
+                yield from scan(path)
+        finally:
+            Path(path).unlink(missing_ok=True)  # Gradio's copy, not the original
+
+    with gr.Blocks(title="Diabetes food analyzer", analytics_enabled=not hosted) as app:
+        if header:
+            gr.HTML(header, elem_id="account")
         gr.HTML(INTRO, elem_id="intro")
         with gr.Row(elem_id="ask"):
             meal = gr.Textbox(
@@ -91,21 +127,23 @@ def build_app() -> gr.Blocks:
             choose = gr.UploadButton("Choose a photo", file_types=["image"])
         gr.HTML(PHOTO_NOTE, elem_id="photo-note")
         result = gr.HTML(report.render_empty(), elem_id="report")
-        with gr.Accordion("Settings", open=False, elem_id="settings"):
+        with gr.Accordion("Settings", open=False, elem_id="settings", visible=not hosted):
             model = gr.Dropdown(
-                config.MODEL_OPTIONS,
+                [config.OPENAI_MODEL] if hosted else config.MODEL_OPTIONS,
                 value=config.OPENAI_MODEL,
                 label="AI model that reads your meal",
             )
         gr.HTML(DISCLAIMER, elem_id="disclaimer")
 
-        run = {"fn": analyze, "inputs": [meal, model], "outputs": result, "show_progress": "hidden"}
+        run = {"fn": check_text, "inputs": [meal, model], "outputs": result, "show_progress": "hidden"}
         gr.on([button.click, meal.submit], **run)
         for photo in (take, choose):
-            photo.upload(scan, photo, [meal, result], show_progress="hidden")
+            photo.upload(check_photo, photo, [meal, result], show_progress="hidden")
         app.load(js=OPEN_CAMERA_JS)
         for example, text in examples:
             example.click(lambda text=text: text, outputs=meal, show_progress="hidden").then(**run)
+    # Gradio's default handles one meal at a time for everybody.
+    app.queue(default_concurrency_limit=4)
     return app
 
 
@@ -113,5 +151,5 @@ def launch() -> None:
     build_app().launch(
         inbrowser=True,
         theme=THEME,
-        css_paths=Path(__file__).with_name("style.css"),
+        css_paths=STYLE_FILE,
     )
