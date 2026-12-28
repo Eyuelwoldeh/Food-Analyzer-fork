@@ -99,7 +99,7 @@ def _analyze_barcode(barcode: str) -> MealResult:
 def _analyze_items(items: list[FoodItem]) -> MealResult:
     meal = MealResult()
     for item in items:
-        record = find_food(item.name)
+        record = find_food(item.usda_name or item.name)
         if record:
             meal.foods.append(_analyze_food(item, record))
         else:

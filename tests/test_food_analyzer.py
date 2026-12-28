@@ -32,6 +32,33 @@ class NutritionTest(unittest.TestCase):
         self.assertEqual(nutrition.assess_food("coke", 0, 35).level, "Very high")
 
 
+def usda_food(description, also="", sugar=0):
+    nutrients = [{"nutrientName": "Total Sugars", "value": sugar}]
+    return {"description": description, "additionalDescriptions": also, "foodNutrients": nutrients}
+
+
+class UsdaTest(unittest.TestCase):
+    @patch.object(usda, "_search")
+    def test_picks_closest_generic_food(self, search):
+        # The order USDA really returns for these foods.
+        search.return_value = [
+            usda_food("Vodka and cola", "vodka and Coke", 7.5),
+            usda_food("Soft drink, cola, diet", "Diet Coke"),
+            usda_food("Soft drink, cola", "Coke;Pepsi", 9.9),
+        ]
+        self.assertEqual(usda.find_food("soft drink, cola").sugar_per_100g, 9.9)
+        self.assertEqual(usda.find_food("soft drink, cola, diet").sugar_per_100g, 0)
+        search.return_value = [usda_food("Dirty rice"), usda_food("Rice, cooked, NFS")]
+        self.assertEqual(usda.find_food("rice, cooked").description, "Rice, cooked, NFS")
+
+    @patch.object(usda, "_search")
+    def test_uses_brands_only_when_no_generic_food_fits(self, search):
+        search.side_effect = [[usda_food("Candy bar")], [usda_food("ACME CANDY BAR")]]
+        self.assertEqual(usda.find_food("acme candy bar").description, "ACME CANDY BAR")
+        search.side_effect = [[], []]
+        self.assertIsNone(usda.find_food("zzz"))
+
+
 class AnalyzerTest(unittest.TestCase):
     @patch.object(analyzer, "find_food")
     @patch.object(analyzer, "parse_meal")
