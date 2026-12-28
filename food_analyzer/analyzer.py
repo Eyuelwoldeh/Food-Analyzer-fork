@@ -43,6 +43,21 @@ class MealResult:
         return nutrition.assess_load(self.gl, self.sugar)
 
 
+@dataclass(frozen=True)
+class SmallerPortion:
+    food: FoodResult
+    gl: float
+    level: str
+
+
+def halve_biggest_food(meal: MealResult) -> SmallerPortion:
+    """What the meal would score with half of its largest glycemic load source."""
+    biggest = max(meal.foods, key=lambda food: food.gl)
+    gl = meal.gl - biggest.gl / 2
+    sugar = meal.sugar - biggest.sugar / 2
+    return SmallerPortion(biggest, gl, nutrition.assess_load(gl, sugar).level)
+
+
 def analyze_meal(text: str, model: str) -> MealResult:
     """Analyze a meal description. Raises UsdaError if USDA is unavailable."""
     meal = MealResult()

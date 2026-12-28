@@ -35,7 +35,7 @@ model on the page. Without either, the whole input is looked up as one food.
 | `food_analyzer/usda.py` | USDA lookup |
 | `food_analyzer/nutrition.py` | Portions, glycemic index and load, risk rules |
 | `food_analyzer/analyzer.py` | Runs the steps in order |
-| `food_analyzer/report.py`, `charts.py`, `style.css` | How results look |
+| `food_analyzer/report.py`, `style.css` | How results look |
 | `food_analyzer/ui.py` | The web page |
 | `notebooks/Food_Analyzer.ipynb` | The original notebook, for reference |
 
