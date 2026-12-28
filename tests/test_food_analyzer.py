@@ -39,6 +39,9 @@ class AnalyzerTest(unittest.TestCase):
         self.assertAlmostEqual(meal.carbs, 34)
         self.assertAlmostEqual(meal.gl, 28.9)
         self.assertEqual(len(meal.warnings), 1)
+        smaller = analyzer.halve_biggest_food(meal)
+        self.assertAlmostEqual(smaller.gl, 14.45)
+        self.assertEqual(smaller.level, "Medium")
         self.assertNotIn("<b>", report.render_meal(meal))
 
     @patch.object(analyzer, "find_food", return_value=None)
