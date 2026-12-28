@@ -1,10 +1,5 @@
-requests
-gradio
+gradio>=6,<7
 matplotlib
-numpy
-python-dotenv
 openai
-ollama
-google-generativeai
-ipykernel
-ipywidgets
+python-dotenv
+requests

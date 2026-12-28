@@ -2,8 +2,5 @@
 .env
 __pycache__/
 .ipynb_checkpoints/
-
-.venv/
-.env
-__pycache__/
-.ipynb_checkpoints/
+.remember/
+.DS_Store
