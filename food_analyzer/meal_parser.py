@@ -1,6 +1,7 @@
 """Turn a free-text meal description into structured food items using an LLM."""
 
 import json
+import logging
 import math
 from dataclasses import dataclass
 
@@ -8,21 +9,19 @@ from openai import OpenAI
 
 from . import config
 
-PROMPT = """
-Extract every food and drink from this input:
+logger = logging.getLogger(__name__)
 
-"{text}"
-
+JSON_FORMAT = """
 Return ONLY JSON:
-{{
+{
   "foods": [
-    {{
+    {
       "food": "clean food name",
       "quantity": number,
-      "unit": "slice/cup/ml/piece/can/bottle/unit"
-    }}
+      "unit": "slice/cup/ml/g/piece/can/bottle/unit"
+    }
   ]
-}}
+}
 
 Rules:
 - one entry per food
@@ -30,6 +29,22 @@ Rules:
 - remove adjectives, but keep cooking method and size (baked, boiled, fried, mini)
 - default quantity = 1
 """
+
+TEXT_PROMPT = """
+Extract every food and drink from this input:
+
+"{text}"
+"""
+
+PHOTO_PROMPT = """
+List every food and drink you can see in this photo, with your best estimate of
+the amount. Use grams for foods that are not countable. If there is no food,
+return an empty list.
+"""
+
+
+class MealParseError(Exception):
+    """The meal could not be read. The message is safe to show customers."""
 
 
 @dataclass(frozen=True)
@@ -40,14 +55,43 @@ class FoodItem:
 
 
 def parse_meal(text: str, model: str) -> list[FoodItem]:
-    """Ask the model for the foods in `text`. Raises if it cannot be read."""
-    response = _client_for(model).chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": PROMPT.format(text=text)}],
-        temperature=0,
-        response_format={"type": "json_object"},
+    """Ask the model for the foods in `text`. Raises MealParseError on failure."""
+    return _ask(
+        model,
+        TEXT_PROMPT.format(text=text) + JSON_FORMAT,
+        "We couldn't read that meal. Try wording it differently, "
+        "or try again in a few minutes.",
     )
-    return _to_food_items(response.choices[0].message.content)
+
+
+def parse_photo(image_url: str) -> list[FoodItem]:
+    """Ask the vision model for the foods in a photo, given as a data URL."""
+    return _ask(
+        config.VISION_MODEL,
+        [
+            {"type": "text", "text": PHOTO_PROMPT + JSON_FORMAT},
+            {"type": "image_url", "image_url": {"url": image_url}},
+        ],
+        "We couldn't find any food in that photo. Try a clearer photo, "
+        "or type your meal instead.",
+    )
+
+
+def _ask(model: str, content: str | list, failure_message: str) -> list[FoodItem]:
+    try:
+        response = _client_for(model).chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": content}],
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+        return _to_food_items(response.choices[0].message.content)
+    except Exception as error:  # any provider or format failure ends the same way
+        logger.error(
+            "%s could not read a meal. Check OPENAI_API_KEY in .env, "
+            "or that Ollama is running. Cause: %r", model, error,
+        )
+        raise MealParseError(failure_message) from error
 
 
 def _client_for(model: str) -> OpenAI:

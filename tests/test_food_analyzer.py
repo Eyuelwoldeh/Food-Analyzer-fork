@@ -1,9 +1,12 @@
 """Run with: python -m unittest"""
 
 import unittest
+
+import zxingcpp
+from PIL import Image
 from unittest.mock import patch
 
-from food_analyzer import analyzer, nutrition, report
+from food_analyzer import analyzer, meal_parser, nutrition, report, scanner, ui, usda
 from food_analyzer.meal_parser import FoodItem, _to_food_items
 from food_analyzer.usda import FoodRecord
 
@@ -45,10 +48,70 @@ class AnalyzerTest(unittest.TestCase):
         self.assertNotIn("<b>", report.render_meal(meal))
 
     @patch.object(analyzer, "find_food", return_value=None)
-    @patch.object(analyzer, "parse_meal", side_effect=ValueError)
+    @patch.object(analyzer, "parse_meal", return_value=[FoodItem("zzz")])
     def test_unknown_meal_gets_no_risk_level(self, *_):
         html = report.render_meal(analyzer.analyze_meal("zzz", "any"))
         self.assertNotIn("verdict", html)
+
+    @patch.object(analyzer, "find_food")
+    @patch.object(meal_parser, "_client_for", side_effect=ValueError("OPENAI_API_KEY"))
+    def test_ai_failure_shows_no_score_or_internals(self, _, find_food):
+        with self.assertLogs(meal_parser.logger, "ERROR"):
+            html = list(ui.analyze("rice", "gpt-4o-mini"))[-1]
+        self.assertIn("couldn", html)
+        for hidden in ("verdict", "API_KEY", ".env", "Ollama", "gpt"):
+            self.assertNotIn(hidden, html)
+        find_food.assert_not_called()
+
+
+def barcode_photo(digits, kind):
+    """A barcode pasted at an angle onto a larger picture, as a phone sees it."""
+    code = zxingcpp.create_barcode(digits, kind)
+    label = Image.fromarray(zxingcpp.write_barcode_to_image(code, scale=4)).convert("RGB")
+    photo = Image.new("RGB", (1200, 900), "white")
+    photo.paste(label.rotate(12, expand=True, fillcolor="white"), (300, 250))
+    return photo
+
+
+class ScannerTest(unittest.TestCase):
+    def test_reads_barcodes(self):
+        formats = zxingcpp.BarcodeFormat
+        for digits, kind, full in [
+            ("049000006346", formats.UPCA, "49000006346"),
+            ("04963406", formats.UPCE, "49000006346"),
+        ]:
+            text = scanner.read_barcode(barcode_photo(digits, kind))
+            self.assertEqual(text.lstrip("0"), full)
+        self.assertIsNone(scanner.read_barcode(Image.new("RGB", (300, 300), "green")))
+
+    @patch.object(analyzer, "parse_photo")
+    @patch.object(usda, "_search")
+    def test_barcode_uses_exact_product_and_serving(self, search, parse_photo):
+        wrong = {"description": "WRONG", "gtinUpc": "111"}
+        right = {
+            "description": "COLA", "gtinUpc": "00049000006346",
+            "servingSize": 355, "servingSizeUnit": "MLT",
+            "foodNutrients": [
+                {"nutrientName": "Carbohydrate, by difference", "value": 11},
+                {"nutrientName": "Total Sugars", "value": 11},
+            ],
+        }  # fmt: skip
+        search.return_value = [wrong, right]
+        photo = barcode_photo("049000006346", zxingcpp.BarcodeFormat.UPCA)
+        meal = analyzer.analyze_photo(photo)
+        self.assertAlmostEqual(meal.sugar, 39.05)
+        self.assertEqual(meal.foods[0].risk.level, "Very high")
+        parse_photo.assert_not_called()
+
+        search.return_value = [wrong]
+        self.assertEqual(analyzer.analyze_photo(photo).foods, [])
+
+    @patch.object(analyzer, "find_food", return_value=FoodRecord("Rice", 28, 0))
+    @patch.object(analyzer, "parse_photo", return_value=[FoodItem("rice", 200, "g")])
+    def test_photo_without_barcode_goes_to_ai(self, *_):
+        meal = analyzer.analyze_photo(Image.new("RGB", (300, 300), "green"))
+        self.assertAlmostEqual(meal.carbs, 56)
+        self.assertEqual(report.describe(meal), "200 g rice")
 
 
 if __name__ == "__main__":

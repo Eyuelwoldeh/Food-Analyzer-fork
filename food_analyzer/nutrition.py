@@ -46,7 +46,7 @@ def is_drink(food: str) -> bool:
 
 def portion_size(food: str, quantity: float, unit: str) -> float:
     """Portion in grams, or in millilitres for drinks (treated as 1 g each)."""
-    if unit == "ml":
+    if unit in ("g", "ml"):
         return quantity
     unit_size = _drink_ml(food, unit) if is_drink(food) else _solid_grams(food, unit)
     return quantity * unit_size

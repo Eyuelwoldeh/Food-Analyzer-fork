@@ -91,6 +91,16 @@ footer { display: none !important; }
 #report .explainer p { max-width: 68ch; margin: 4px 0 0; }
 #report .notice { border: 2px solid var(--ink); padding: 12px 14px; margin: 0 0 18px; }
 
+#scan { gap: 10px; }
+#scan button {
+  flex: 0 1 220px; min-height: 48px; background: transparent; color: var(--ink);
+  border: 2px solid var(--ink); border-radius: 0; box-shadow: none; font-size: 1.05rem; font-weight: 700;
+}
+#scan button:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Only phones and tablets have a camera app to open. */
+@media (pointer: fine) { #scan #take-photo { display: none; } }
+#photo-note p { color: var(--soft-ink); font-size: .95rem; margin: 0; }
+
 #settings { background: transparent; border: 0; border-radius: 0; padding: 0; }
 #settings * { color: var(--ink); border-radius: 0 !important; }
 #settings > button { width: auto; gap: 8px; }
@@ -101,6 +111,8 @@ footer { display: none !important; }
   .gradio-container .column { min-width: 0 !important; }
   #ask { flex-direction: column; }
   #ask > * { width: 100%; flex: none; }
+  #scan { flex-wrap: nowrap; }
+  #scan button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 1rem; white-space: nowrap; }
   #report .result { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   /* Each food name gets its own line, with its numbers underneath. */
   #report table, #report thead, #report tbody, #report tfoot { display: block; }
