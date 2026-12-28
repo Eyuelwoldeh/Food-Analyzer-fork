@@ -1,14 +1,17 @@
 """Food lookup against the USDA FoodData Central API."""
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
 
 import requests
 
 from . import config
 
+logger = logging.getLogger(__name__)
+
 
 class UsdaError(Exception):
-    """The USDA service could not be used. The message is safe to show."""
+    """The USDA service could not be used. The message is safe to show customers."""
 
 
 @dataclass(frozen=True)
@@ -16,31 +19,45 @@ class FoodRecord:
     description: str
     carbs_per_100g: float
     sugar_per_100g: float
+    serving_size: float = 100
+    serving_unit: str = "g"
 
 
 def find_food(name: str) -> FoodRecord | None:
     """Return the best USDA match for `name`, or None if there is none."""
+    foods = _search({"query": name, "pageSize": 1})
+    return _to_record(foods[0]) if foods else None
+
+
+def find_barcode(barcode: str) -> FoodRecord | None:
+    """Return the product with exactly this barcode, or None."""
+    foods = _search({"query": barcode, "dataType": "Branded", "pageSize": 25})
+    for food in foods:
+        # Leading zeros differ between 12, 13 and 14 digit versions of a code.
+        if str(food.get("gtinUpc", "")).lstrip("0") == barcode.lstrip("0"):
+            return _to_record(food)
+    return None
+
+
+def _search(params: dict) -> list[dict]:
     try:
         response = requests.get(
             config.USDA_SEARCH_URL,
-            params={"query": name, "pageSize": 1},
+            params=params,
             # A header keeps the key out of URLs, and so out of error messages.
             headers={"X-Api-Key": config.USDA_API_KEY},
             timeout=15,
         )
-        if response.status_code == 429:
-            raise UsdaError(
-                "The USDA request limit was reached. Try again later, "
-                "or set your own USDA_API_KEY in .env."
-            )
-        if response.status_code in (401, 403):
-            raise UsdaError("USDA rejected the API key. Check USDA_API_KEY in .env.")
         response.raise_for_status()
-        foods = response.json().get("foods")
+        return response.json().get("foods") or []
     except requests.RequestException as error:
-        raise UsdaError("Could not reach the USDA food database. Try again.") from error
-
-    return _to_record(foods[0]) if foods else None
+        logger.error(
+            "USDA lookup failed. Check USDA_API_KEY in .env (429 means its "
+            "request limit was reached). Cause: %s", error,
+        )
+        raise UsdaError(
+            "We can't look up foods right now. Please try again later."
+        ) from error
 
 
 def _to_record(food: dict) -> FoodRecord:
@@ -52,4 +69,11 @@ def _to_record(food: dict) -> FoodRecord:
             carbs = value
         if "sugar" in name:
             sugar = max(sugar, value)
-    return FoodRecord(food.get("description", ""), carbs, sugar)
+    record = FoodRecord(food.get("description", ""), carbs, sugar)
+
+    size = food.get("servingSize")
+    # USDA writes units as g, GRM, ml or MLT.
+    unit = {"g": "g", "m": "ml"}.get(str(food.get("servingSizeUnit"))[:1].lower())
+    if size and unit:
+        record = replace(record, serving_size=size, serving_unit=unit)
+    return record

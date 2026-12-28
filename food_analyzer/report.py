@@ -25,7 +25,7 @@ CUTLERY = """
 def render_empty() -> str:
     return _message_card(
         "Your plate is empty",
-        "Describe a meal above, or pick one of the examples.",
+        "Describe a meal, scan a barcode, or take a photo of your food.",
     )
 
 
@@ -35,6 +35,13 @@ def render_loading() -> str:
 
 def render_message(text: str) -> str:
     return f'<p class="notice" role="alert">{escape(text)}</p>'
+
+
+def describe(meal: MealResult) -> str:
+    """The meal as text, so people can correct what a photo got wrong."""
+    return ", ".join(
+        f"{food.item.quantity:g} {food.item.unit} {food.item.name}" for food in meal.foods
+    )
 
 
 def render_meal(meal: MealResult) -> str:
@@ -129,7 +136,7 @@ def _suggestion(meal: MealResult) -> str:
     smaller = halve_biggest_food(meal)
     return f"""
 <p>With half the {escape(smaller.food.item.name)}, the load would be
-{smaller.gl:.0f} ({smaller.level.lower()}).</p>"""
+{smaller.gl:.1f} ({smaller.level.lower()}).</p>"""
 
 
 def _food_table(meal: MealResult) -> str:

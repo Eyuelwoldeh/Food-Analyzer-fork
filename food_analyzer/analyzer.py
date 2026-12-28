@@ -1,13 +1,13 @@
 """Run a meal through the pipeline: parse, look up, calculate, assess."""
 
-import logging
 from dataclasses import dataclass, field
 
-from . import nutrition
-from .meal_parser import FoodItem, parse_meal
-from .usda import find_food
+from PIL.Image import Image
 
-logger = logging.getLogger(__name__)
+from . import nutrition
+from .meal_parser import FoodItem, parse_meal, parse_photo
+from .scanner import read_barcode, to_data_url
+from .usda import FoodRecord, find_barcode, find_food
 
 
 @dataclass(frozen=True)
@@ -59,36 +59,57 @@ def halve_biggest_food(meal: MealResult) -> SmallerPortion:
 
 
 def analyze_meal(text: str, model: str) -> MealResult:
-    """Analyze a meal description. Raises UsdaError if USDA is unavailable."""
+    """Analyze a meal description. Raises MealParseError or UsdaError."""
+    return _analyze_items(parse_meal(text, model))
+
+
+def analyze_photo(photo: Image) -> MealResult:
+    """Analyze a product barcode if the photo has one, otherwise the food in it.
+
+    Raises MealParseError or UsdaError.
+    """
+    barcode = read_barcode(photo)
+    if barcode:
+        return _analyze_barcode(barcode)
+    meal = _analyze_items(parse_photo(to_data_url(photo)))
+    meal.warnings.append(
+        "Foods and amounts are estimated from your photo. If something is off, "
+        "correct it in the box above and check again."
+    )
+    return meal
+
+
+def _analyze_barcode(barcode: str) -> MealResult:
+    record = find_barcode(barcode)
+    if record is None:
+        return MealResult(
+            warnings=[
+                f"We don't have a product with barcode {barcode}. "
+                "Type its name instead."
+            ]
+        )
+    item = FoodItem(record.description, record.serving_size, record.serving_unit)
+    serving = f"{record.serving_size:g} {record.serving_unit}"
+    return MealResult(
+        foods=[_analyze_food(item, record)],
+        warnings=[f"This is for one serving ({serving}). The package may hold more."],
+    )
+
+
+def _analyze_items(items: list[FoodItem]) -> MealResult:
     meal = MealResult()
-    for item in _read_items(text, model, meal.warnings):
-        result = _analyze_food(item)
-        if result:
-            meal.foods.append(result)
+    for item in items:
+        record = find_food(item.name)
+        if record:
+            meal.foods.append(_analyze_food(item, record))
         else:
             meal.warnings.append(
-                f"No USDA data for “{item.name}”, so it is not in the totals."
+                f"We couldn't find “{item.name}”, so it is not in the totals."
             )
     return meal
 
 
-def _read_items(text: str, model: str, warnings: list[str]) -> list[FoodItem]:
-    try:
-        return parse_meal(text, model)
-    except Exception as error:  # any provider or format failure gets the same fallback
-        logger.warning("Could not parse meal with %s: %s", model, error)
-        warnings.append(
-            f"{model} could not read this meal, so it was looked up as one serving "
-            "of a single food. Quantities and extra foods were ignored. Check "
-            "OPENAI_API_KEY in .env, or that Ollama is running."
-        )
-        return [FoodItem(text)]
-
-
-def _analyze_food(item: FoodItem) -> FoodResult | None:
-    record = find_food(item.name)
-    if record is None:
-        return None
+def _analyze_food(item: FoodItem, record: FoodRecord) -> FoodResult:
     factor = nutrition.portion_size(item.name, item.quantity, item.unit) / 100
     carbs = record.carbs_per_100g * factor
     sugar = record.sugar_per_100g * factor

@@ -14,4 +14,5 @@ OLLAMA_URL = "http://localhost:11434/v1"
 
 OPENAI_MODEL = "gpt-4o-mini"
 OLLAMA_MODEL = "deepseek-coder-v2"
+VISION_MODEL = OPENAI_MODEL  # the Ollama model cannot read photos
 MODEL_OPTIONS = [OPENAI_MODEL, OLLAMA_MODEL]
