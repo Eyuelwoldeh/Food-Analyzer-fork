@@ -126,7 +126,7 @@ class WebTest(unittest.TestCase):
         check = self.web.post("/app/gradio_api/queue/join", json={"data": [], "fn_index": 0})
         self.assertEqual(check.status_code, 401)
         self.assertEqual(self.web.post("/subscribe").headers["location"], "/")
-        self.assertIn("$5.00 a month", self.web.get("/").text)
+        self.assertIn("Free for 30 days, then $5 a month", self.web.get("/").text)
 
     def test_cancelled_sign_in(self):
         self.assertIn("problem=login", self.web.get("/auth/callback").headers["location"])
@@ -160,7 +160,10 @@ class WebTest(unittest.TestCase):
         self.stripe.subscriptions = [subscription("canceled", trial_start=1)]
         self.assertEqual(self.message("customer.subscription.deleted"), 200)
         self.assertFalse(self.row["has_access"])
-        self.assertNotIn("Free for", self.web.get("/").text)
+        page = self.web.get("/").text
+        self.assertIn("Subscribe", page)
+        self.assertNotIn("Free for", page)
+        self.assertNotIn("days free", page)
         self.web.post("/subscribe")
         order = self.stripe.sent("checkout/sessions")[1]
         self.assertNotIn("subscription_data[trial_period_days]", order)

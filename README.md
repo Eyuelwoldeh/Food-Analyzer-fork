@@ -59,7 +59,7 @@ browser, so it can be done from any computer.
 | `web.py` | Starts the hosted version, with sign-in and subscriptions |
 | `food_analyzer/accounts.py` | Google sign-in and the subscriber table (Supabase) |
 | `food_analyzer/billing.py` | Trials, payments and cancelling (Stripe) |
-| `food_analyzer/pages.py` | Home and privacy pages |
+| `food_analyzer/pages.py`, `pages.css` | Home and privacy pages |
 | `database/schema.sql` | Creates the subscriber table |
 | `render.yaml` | Tells Render how to run `web.py` |
 | `food_analyzer/config.py` | Keys, URLs, model names |

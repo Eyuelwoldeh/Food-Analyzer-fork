@@ -64,9 +64,9 @@ def refresh(customer_id: str) -> None:
 
 @cache
 def price_label() -> str:
-    """The price as set in Stripe, such as "$5.00 a month"."""
+    """The price as set in Stripe, such as "$5 a month"."""
     price = _stripe().v1.prices.retrieve(config.STRIPE_PRICE_ID)
-    amount = f"{price.unit_amount / 100:.2f}"
+    amount = f"{price.unit_amount / 100:.2f}".removesuffix(".00")
     money = f"${amount}" if price.currency == "usd" else f"{amount} {price.currency.upper()}"
     return f"{money} a {price.recurring.interval}"
 
