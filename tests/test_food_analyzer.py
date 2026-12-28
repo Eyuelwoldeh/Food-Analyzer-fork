@@ -6,7 +6,7 @@ import zxingcpp
 from PIL import Image
 from unittest.mock import patch
 
-from food_analyzer import analyzer, meal_parser, nutrition, report, scanner, ui, usda
+from food_analyzer import analyzer, meal_parser, nutrition, portions, report, scanner, ui, usda
 from food_analyzer.meal_parser import FoodItem, _to_food_items
 from food_analyzer.usda import FoodRecord
 
@@ -69,22 +69,28 @@ class AnalyzerTest(unittest.TestCase):
         self.assertAlmostEqual(meal.carbs, 34)
         self.assertAlmostEqual(meal.gl, 28.9)
         self.assertEqual(len(meal.warnings), 1)
-        smaller = analyzer.halve_biggest_food(meal)
-        self.assertAlmostEqual(smaller.gl, 14.45)
-        self.assertEqual(smaller.level, "Medium")
-        self.assertNotIn("<b>", report.render_meal(meal))
+        half = analyzer.change_amount(meal.foods[0], more=False)
+        self.assertAlmostEqual(half.gl, 14.45)
+        self.assertEqual(half.risk.level, "Medium")
+        unsafe = analyzer._analyze_food(FoodItem("<i>zzz</i>", 1, "<i>"), FoodRecord("<i>", 1, 1))
+        page = report.render_foods([unsafe]) + report.render_plate([unsafe])
+        self.assertNotIn("<i>zzz", page)
+        self.assertNotIn("<i></", page)
 
     @patch.object(analyzer, "find_food", return_value=None)
     @patch.object(analyzer, "parse_meal", return_value=[FoodItem("zzz")])
     def test_unknown_meal_gets_no_risk_level(self, *_):
-        html = report.render_meal(analyzer.analyze_meal("zzz", "any"))
-        self.assertNotIn("verdict", html)
+        message, foods = list(ui.look_up(lambda: analyzer.analyze_meal("zzz", "any")))[-1]
+        self.assertIn("zzz", message)
+        self.assertNotIn("verdict", report.render_foods(foods))
 
     @patch.object(analyzer, "find_food")
     @patch.object(meal_parser, "_client_for", side_effect=ValueError("OPENAI_API_KEY"))
     def test_ai_failure_shows_no_score_or_internals(self, _, find_food):
         with self.assertLogs(meal_parser.logger, "ERROR"):
-            html = list(ui.analyze("rice", "gpt-4o-mini"))[-1]
+            find = lambda: analyzer.analyze_meal("rice", "gpt-4o-mini")
+            html, foods = list(ui.look_up(find))[-1]
+        self.assertEqual(foods, [])
         self.assertIn("couldn", html)
         for hidden in ("verdict", "API_KEY", ".env", "Ollama", "gpt"):
             self.assertNotIn(hidden, html)
@@ -133,12 +139,57 @@ class ScannerTest(unittest.TestCase):
         search.return_value = [wrong]
         self.assertEqual(analyzer.analyze_photo(photo).foods, [])
 
-    @patch.object(analyzer, "find_food", return_value=FoodRecord("Rice", 28, 0))
-    @patch.object(analyzer, "parse_photo", return_value=[FoodItem("rice", 200, "g")])
+    @patch.object(analyzer, "find_food", return_value=FoodRecord("Bread", 50, 5))
+    @patch.object(analyzer, "parse_photo", return_value=[FoodItem("bread", 1, "slice", grams_each=40)])
     def test_photo_without_barcode_goes_to_ai(self, *_):
         meal = analyzer.analyze_photo(Image.new("RGB", (300, 300), "green"))
-        self.assertAlmostEqual(meal.carbs, 56)
-        self.assertEqual(report.describe(meal), "200 g rice")
+        self.assertAlmostEqual(meal.carbs, 20)  # 40 g, not the usual 30 g slice
+        two = analyzer.change_amount(meal.foods[0], more=True)
+        self.assertAlmostEqual(two.carbs, 40)
+
+    @patch.object(analyzer, "find_barcode")
+    def test_a_scanned_loaf_starts_at_one_serving(self, find_barcode):
+        find_barcode.return_value = FoodRecord("BREAD", 50, 5, 56, "g", "2 SLICES")
+        food = analyzer.analyze_barcode("1").foods[0]
+        self.assertEqual((portions.describe(food.item), food.grams), ("2 slices", 56))
+        food = analyzer.change_amount(food, more=False)
+        self.assertEqual((portions.describe(food.item), food.grams), ("1 slice", 28))
+
+
+class PortionsTest(unittest.TestCase):
+    def test_reads_package_servings(self):
+        for text, expected in [
+            ("2 SLICES", (2, "slice")), ("1/2 CUP", (0.5, "cup")),
+            ("15 chips", (1, "serving")), ("1/0 cup", (1, "serving")), ("", (1, "serving")),
+        ]:  # fmt: skip
+            self.assertEqual(portions.read_serving(text), expected)
+
+    def test_steps_stay_simple_and_never_reach_zero(self):
+        for quantity, unit, less, more in [
+            (1, "slice", 0.5, 2), (0.5, "slice", 0.5, 1), (1, "cup", 0.5, 1.5),
+            (20, "can", 19, 20), (100, "g", 90, 150), (10, "g", 10, 20),
+        ]:  # fmt: skip
+            self.assertEqual(portions.step(quantity, unit, more=False), less)
+            self.assertEqual(portions.step(quantity, unit, more=True), more)
+
+
+class PlateTest(unittest.TestCase):
+    def test_new_foods_join_the_plate_and_can_be_changed(self):
+        def food(name):
+            return analyzer._analyze_food(FoodItem(name, 1, "slice"), FoodRecord(name, 50, 5))
+
+        def tap(foods, action, index):
+            event = unittest.mock.Mock(_data={"action": action, "food": index})
+            return ui.change_plate(foods, event)[0]
+
+        plate = ui.add_to_plate([food("bread")], [food("cake")], "")[0]
+        self.assertEqual([f.item.name for f in plate], ["bread", "cake"])
+        self.assertEqual([f.item.quantity for f in tap(plate, "more", 1)], [1, 2])
+        self.assertEqual([f.item.name for f in tap(plate, "remove", 0)], ["cake"])
+        for index in (-1, 2, "0", None):  # comes from the browser
+            self.assertEqual(tap(plate, "remove", index), plate)
+        full = [food("bread")] * ui.MAX_FOODS
+        self.assertEqual(ui.add_to_plate(full, [food("cake")], "")[0], full)
 
 
 if __name__ == "__main__":

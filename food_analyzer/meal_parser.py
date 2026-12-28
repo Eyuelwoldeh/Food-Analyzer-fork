@@ -42,8 +42,10 @@ Extract every food and drink from this input:
 
 PHOTO_PROMPT = """
 List every food and drink you can see in this photo, with your best estimate of
-the amount. Use grams for foods that are not countable. If there is no food,
-return an empty list.
+the amount. Use units people can count, such as slices, pieces, cups and cans.
+If you see a whole package or loaf, list one typical serving of it (for a loaf of
+bread, 1 slice), not everything in it. If there is no food, return an empty list.
+Also give each food a "grams_each" number: the weight in grams of one unit.
 """
 
 
@@ -57,6 +59,7 @@ class FoodItem:
     quantity: float = 1
     unit: str = "unit"
     usda_name: str = ""
+    grams_each: float | None = None  # weight of one unit, if better than typical is known
 
 
 def parse_meal(text: str, model: str) -> list[FoodItem]:
@@ -115,14 +118,15 @@ def _to_food_items(content: str) -> list[FoodItem]:
             quantity=_to_quantity(entry.get("quantity")),
             unit=str(entry.get("unit") or "unit").lower(),
             usda_name=str(entry.get("usda_name") or ""),
+            grams_each=_to_quantity(entry.get("grams_each"), default=None),
         )
         for entry in entries
     ]
 
 
-def _to_quantity(value) -> float:
+def _to_quantity(value, default: float | None = 1) -> float | None:
     try:
         quantity = float(value)
     except (TypeError, ValueError):
-        return 1
-    return quantity if math.isfinite(quantity) and quantity > 0 else 1
+        return default
+    return quantity if math.isfinite(quantity) and quantity > 0 else default

@@ -1,10 +1,10 @@
 """Run a meal through the pipeline: parse, look up, calculate, assess."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PIL.Image import Image
 
-from . import nutrition
+from . import nutrition, portions
 from .meal_parser import FoodItem, parse_meal, parse_photo
 from .scanner import read_barcode, to_data_url
 from .usda import FoodRecord, find_barcode, find_food
@@ -13,7 +13,8 @@ from .usda import FoodRecord, find_barcode, find_food
 @dataclass(frozen=True)
 class FoodResult:
     item: FoodItem
-    usda_match: str
+    record: FoodRecord
+    grams: float
     carbs: float
     sugar: float
     gi: int
@@ -43,21 +44,6 @@ class MealResult:
         return nutrition.assess_load(self.gl, self.sugar)
 
 
-@dataclass(frozen=True)
-class SmallerPortion:
-    food: FoodResult
-    gl: float
-    level: str
-
-
-def halve_biggest_food(meal: MealResult) -> SmallerPortion:
-    """What the meal would score with half of its largest glycemic load source."""
-    biggest = max(meal.foods, key=lambda food: food.gl)
-    gl = meal.gl - biggest.gl / 2
-    sugar = meal.sugar - biggest.sugar / 2
-    return SmallerPortion(biggest, gl, nutrition.assess_load(gl, sugar).level)
-
-
 def analyze_meal(text: str, model: str) -> MealResult:
     """Analyze a meal description. Raises MealParseError or UsdaError."""
     return _analyze_items(parse_meal(text, model))
@@ -70,16 +56,18 @@ def analyze_photo(photo: Image) -> MealResult:
     """
     barcode = read_barcode(photo)
     if barcode:
-        return _analyze_barcode(barcode)
-    meal = _analyze_items(parse_photo(to_data_url(photo)))
-    meal.warnings.append(
-        "Foods and amounts are estimated from your photo. If something is off, "
-        "correct it in the box above and check again."
-    )
-    return meal
+        return analyze_barcode(barcode)
+    return _analyze_items(parse_photo(to_data_url(photo)))
 
 
-def _analyze_barcode(barcode: str) -> MealResult:
+def change_amount(food: FoodResult, more: bool) -> FoodResult:
+    """The same food with the next larger or smaller amount."""
+    quantity = portions.step(food.item.quantity, food.item.unit, more)
+    return _analyze_food(replace(food.item, quantity=quantity), food.record)
+
+
+def analyze_barcode(barcode: str) -> MealResult:
+    """Look up a package. Starts at one serving, not the whole package."""
     record = find_barcode(barcode)
     if record is None:
         return MealResult(
@@ -88,12 +76,12 @@ def _analyze_barcode(barcode: str) -> MealResult:
                 "Type its name instead."
             ]
         )
-    item = FoodItem(record.description, record.serving_size, record.serving_unit)
-    serving = f"{record.serving_size:g} {record.serving_unit}"
-    return MealResult(
-        foods=[_analyze_food(item, record)],
-        warnings=[f"This is for one serving ({serving}). The package may hold more."],
+    quantity, unit = portions.read_serving(record.serving_text)
+    name = record.description
+    item = FoodItem(
+        name.capitalize() if name.isupper() else name, quantity, unit, grams_each=record.serving_size / quantity
     )
+    return MealResult(foods=[_analyze_food(item, record)])
 
 
 def _analyze_items(items: list[FoodItem]) -> MealResult:
@@ -110,10 +98,14 @@ def _analyze_items(items: list[FoodItem]) -> MealResult:
 
 
 def _analyze_food(item: FoodItem, record: FoodRecord) -> FoodResult:
-    factor = nutrition.portion_size(item.name, item.quantity, item.unit) / 100
+    if item.grams_each and item.unit not in ("g", "ml"):
+        grams = item.quantity * item.grams_each
+    else:
+        grams = nutrition.portion_size(item.name, item.quantity, item.unit)
+    factor = grams / 100
     carbs = record.carbs_per_100g * factor
     sugar = record.sugar_per_100g * factor
     gi = nutrition.glycemic_index(item.name)
     gl = nutrition.glycemic_load(gi, carbs)
     risk = nutrition.assess_food(item.name, gl, sugar)
-    return FoodResult(item, record.description, carbs, sugar, gi, gl, risk)
+    return FoodResult(item, record, grams, carbs, sugar, gi, gl, risk)

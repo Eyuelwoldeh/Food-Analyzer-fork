@@ -4,12 +4,13 @@ Run with: python web.py
 """
 
 import logging
+import re
 from datetime import timedelta
 
 import gradio as gr
 import stripe
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -18,9 +19,21 @@ from food_analyzer import accounts, billing, config, pages, ui
 
 logger = logging.getLogger(__name__)
 
+MAX_EMAIL_LENGTH = 254
+
 REFUSALS = {
     "limit": "You've used all of today's meal checks. They reset at midnight UTC.",
     "no_access": "Your subscription isn't active. Reload this page to subscribe.",
+}
+
+# Supabase's error codes, and the message in pages.PROBLEMS that explains each.
+SIGN_IN_PROBLEMS = {
+    "invalid_credentials": "password",
+    "otp_expired": "code",  # also means the code is wrong
+    "weak_password": "weak",
+    "email_address_invalid": "email",
+    "over_email_send_rate_limit": "wait",
+    "over_request_rate_limit": "busy",
 }
 
 
@@ -86,8 +99,80 @@ def create_app() -> FastAPI:
     def privacy():
         return HTMLResponse(pages.privacy())
 
+    def sign_in(request: Request, user_id: str) -> RedirectResponse:
+        request.session.clear()
+        request.session["user_id"] = user_id
+        return go("/")
+
+    def problem_with(error: Exception) -> str:
+        problem = SIGN_IN_PROBLEMS.get(getattr(error, "code", None))
+        if not problem:
+            logger.error("Email sign-in failed", exc_info=error)
+        return problem or "login"
+
+    @app.get("/contact")
+    def contact():
+        return HTMLResponse(pages.contact())
+
     @app.get("/login")
-    def login(request: Request):
+    def login_page(request: Request, problem: str = ""):
+        return HTMLResponse(pages.login(request.session.get("email", ""), problem))
+
+    @app.post("/login")
+    def login(request: Request, email: str = Form(""), password: str = Form("")):
+        request.session["email"] = email = email.strip()[:MAX_EMAIL_LENGTH]
+        if not (email and password):
+            return go("/login?problem=password")
+        try:
+            return sign_in(request, accounts.password_sign_in(email, password))
+        except Exception as error:
+            return go(f"/login?problem={problem_with(error)}")
+
+    @app.get("/signup")
+    def signup_page(request: Request, problem: str = ""):
+        return HTMLResponse(pages.signup(request.session.get("email", ""), problem))
+
+    @app.get("/forgot")
+    def forgot_page(request: Request):
+        return HTMLResponse(pages.forgot(request.session.get("email", "")))
+
+    @app.post("/code/send")
+    def send_code(request: Request, email: str = Form("")):
+        request.session["email"] = email = email.strip()[:MAX_EMAIL_LENGTH]
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return go("/signup?problem=email")
+        try:
+            accounts.email_code(email)
+        except Exception as error:
+            problem = problem_with(error)
+            # "Wait" means a code went out moments ago, so they can still enter it.
+            page = "/code" if problem == "wait" else "/signup"
+            return go(f"{page}?problem={problem}")
+        return go("/code")
+
+    @app.get("/code")
+    def code_page(request: Request, problem: str = ""):
+        email = request.session.get("email")
+        return HTMLResponse(pages.enter_code(email, problem)) if email else go("/signup")
+
+    @app.post("/code")
+    def finish_code(request: Request, code: str = Form(""), password: str = Form("")):
+        email = request.session.get("email")
+        if not email:  # they came back days later, or in another browser
+            return go("/signup")
+        # Checked first, because each code works only once. Supabase's limit is 72 bytes.
+        if len(password) < config.MIN_PASSWORD_LENGTH or len(password.encode()) > 72:
+            return go("/code?problem=weak")
+        code = re.sub(r"\D", "", code)
+        if not code:
+            return go("/code?problem=code")
+        try:
+            return sign_in(request, accounts.set_password(email, code, password))
+        except Exception as error:
+            return go(f"/code?problem={problem_with(error)}")
+
+    @app.get("/login/google")
+    def google_login(request: Request):
         page, request.session["sign_in"] = accounts.start_google_sign_in(callback_url)
         return go(page)
 
@@ -95,14 +180,13 @@ def create_app() -> FastAPI:
     def finish_login(request: Request, code: str = ""):
         verifier = request.session.pop("sign_in", None)
         if not (code and verifier):  # they pressed Cancel, or the link is old
-            return go("/?problem=login")
+            return go("/login?problem=login")
         try:
             user_id = accounts.finish_google_sign_in(code, verifier, callback_url)
         except Exception:
             logger.exception("Sign-in failed")
-            return go("/?problem=login")
-        request.session["user_id"] = user_id
-        return go("/")
+            return go("/login?problem=login")
+        return sign_in(request, user_id)
 
     @app.post("/logout")
     def logout(request: Request):
@@ -155,6 +239,7 @@ def create_app() -> FastAPI:
         max_file_size="20mb",
         theme=ui.THEME,
         css_paths=ui.STYLE_FILE,
+        head=ui.HEAD,
     )
 
 
