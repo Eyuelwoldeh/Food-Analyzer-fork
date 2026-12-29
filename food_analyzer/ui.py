@@ -36,28 +36,34 @@ OPEN_CAMERA_JS = """() => {
   // Gradio puts the file input just before its button.
   for (const id of ["photo", "barcode"])
     document.querySelector(`input:has(+ #${id})`).setAttribute("capture", "environment");
+  // Sending a photo can be slow, so say so before it reaches the server.
+  for (const input of document.querySelectorAll("#side input[type=file]"))
+    input.addEventListener("change", () => {
+      if (input.files[0]?.type.startsWith("image/"))
+        document.getElementById("loading").classList.add("shown");
+    });
 }"""
+LOADING_JS = "() => { document.getElementById('loading').classList.add('shown'); }"
+LOADED_JS = "() => { document.getElementById('loading').classList.remove('shown'); }"
 # Sends taps on the buttons inside our own HTML to Python.
 TAPS_JS = """
-let tapped = null, open = false;
+let tapped = null;
 element.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-do]");
   if (!button) return;
   tapped = button.dataset;
-  open = Boolean(element.querySelector("details")?.open);
   trigger("click", { action: tapped.do, food: Number(tapped.food) });
 });
 watch("value", () => {
   // The buttons were just redrawn, so put the keyboard and screen reader back.
   if (tapped) {
-    const details = element.querySelector("details");
-    if (details) details.open = open;
     const same = (action) => `button[data-do="${action}"][data-food="${tapped.food}"]:enabled`;
     const button = element.querySelector(same(tapped.do)) || element.querySelector(same("more"));
     button?.focus({ preventScroll: true });
     tapped = null;
   }
-  element.querySelector(".new")?.scrollIntoView({ block: "center" });
+  // After adding food, show the ways to add more with the result right below.
+  if (element.querySelector(".new")) document.getElementById("prompt").scrollIntoView();
 });
 """
 # Drawing in report.py, and what it stands for.
@@ -126,6 +132,7 @@ def show(foods: list[FoodResult], message: str = "", new_from: int | None = None
     return (
         foods,
         report.render_plate(foods),
+        report.render_prompt(foods),
         report.render_foods(foods, new_from),
         message,
         gr.update(visible=not foods),
@@ -192,7 +199,7 @@ def build_app(
             with gr.Column(elem_id="cloth"):
                 drawing = gr.HTML(report.render_plate([]), elem_id="plate")
             with gr.Column(elem_id="side"):
-                details = gr.HTML(report.render_foods([]), elem_id="report", js_on_load=TAPS_JS)
+                prompt = gr.HTML(report.render_prompt([]), elem_id="prompt")
                 with gr.Row(elem_id="scan"):
                     images = {"file_types": ["image"], "min_width": 0}
                     photo = gr.UploadButton("Photo of food", elem_id="photo", **images)
@@ -202,7 +209,7 @@ def build_app(
                         label="Type a food",
                         show_label=False,
                         container=False,
-                        placeholder="Or type it: 2 slices of toast",
+                        placeholder="Or type it: 1 banana",
                         scale=5,
                         max_lines=1,
                     )
@@ -212,6 +219,7 @@ def build_app(
                 examples = gr.HTML(
                     report.render_examples(EXAMPLES), elem_id="examples", js_on_load=TAPS_JS
                 )
+                details = gr.HTML(elem_id="report", js_on_load=TAPS_JS)
                 restart = gr.Button("Start a new meal", elem_id="restart", visible=False)
                 gr.HTML(PHOTO_NOTE, elem_id="photo-note")
         if hosted:  # kept on the server, so customers can't see or change it
@@ -224,11 +232,14 @@ def build_app(
                     label="AI model that reads your meal",
                 )
         gr.HTML(DISCLAIMER, elem_id="disclaimer")
+        gr.HTML(report.render_loading(), elem_id="loading")
 
-        page = [plate, drawing, details, status, examples, restart]
+        page = [plate, drawing, prompt, details, status, examples, restart]
         quiet = {"show_progress": "hidden"}
         # One at a time, so that quick taps on Less and More are all counted.
         in_turn = {**quiet, "concurrency_limit": 1, "concurrency_id": "plate"}
+        started = [button.click, meal.submit, examples.click]
+        gr.on([*started, photo.upload, saved.upload, barcode.upload], js=LOADING_JS, **quiet)
         lookups = [
             gr.on([button.click, meal.submit], check_text, [meal, model], [status, found], **quiet),
             examples.click(check_example, model, [status, found], **quiet),
@@ -240,7 +251,7 @@ def build_app(
             # A separate step, so that portions changed during a slow lookup are kept.
             lookup.then(add_to_plate, [plate, found, status], page, **in_turn).then(
                 lambda text, foods: "" if foods else text, [meal, found], meal, **quiet
-            )
+            ).then(js=LOADED_JS, **quiet)
         details.click(change_plate, plate, page, trigger_mode="multiple", **in_turn)
         restart.click(lambda: show([]), None, page, **in_turn)
         app.load(js=OPEN_CAMERA_JS)

@@ -43,6 +43,14 @@ def render_status(text: str, problem: bool = False) -> str:
     return f'<p class="{kind}" role="{"alert" if problem else "status"}">{escape(text)}</p>'
 
 
+def render_loading() -> str:
+    """Covers the page while food is looked up. Shown by LOADING_JS in ui.py."""
+    return """<div role="status"><svg viewBox="0 0 160 160" aria-hidden="true">
+<circle class="rim" cx="80" cy="80" r="76"/><circle class="track" cx="80" cy="80" r="50"/>
+<circle class="turning" cx="80" cy="80" r="50" pathLength="100" stroke-dasharray="28 100"/></svg>
+<p>Working on your meal numbers…</p><small>This can take a few seconds.</small></div>"""
+
+
 def render_examples(examples: dict[str, str]) -> str:
     tiles = "".join(
         f'<button data-do="example" data-food="{index}">'
@@ -60,18 +68,21 @@ def render_plate(foods: list[FoodResult]) -> str:
     return _plate_svg(words, "An empty plate")
 
 
+def render_prompt(foods: list[FoodResult]) -> str:
+    """The heading above the ways to add food."""
+    return "<h2>Did you have anything else?</h2>" if foods else "<h1>What are you eating?</h1>"
+
+
 def render_foods(foods: list[FoodResult], new_from: int | None = None) -> str:
-    """The verdict and each food's portion. Foods from `new_from` on were just added."""
+    """The verdict, the numbers and each food's portion. Foods from `new_from` on were just added."""
     if not foods:  # never show a verdict for a meal we know nothing about
-        return "<h1>What are you eating?</h1>"
+        return ""
     meal = MealResult(foods)
     rows = "".join(
         _portion_row(food, index, new=index == new_from) for index, food in enumerate(foods)
     )
-    return f"""{_verdict(meal)}
-<ul class="foods">{rows}</ul>
-<details><summary>See all the numbers</summary>{_scale(meal)}{_food_table(meal)}{_EXPLAINER}</details>
-<h2 class="next">Did you have anything else?</h2>"""
+    return f"""{_verdict(meal)}{_scale(meal)}{_food_table(meal)}
+<ul class="foods">{rows}</ul>{_EXPLAINER}"""
 
 
 def _portion_row(food: FoodResult, index: int, new: bool) -> str:
